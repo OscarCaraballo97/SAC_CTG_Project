@@ -16,7 +16,7 @@ public class AgenteCentral extends Agent {
     private String contacto = "MamaDeJuan";
 
     protected void setup() {
-        System.out.println("[SISTEMA] NODO CENTRAL INICIADO: Gestión de Flotas Masivas Activa.");
+        System.out.println("[SISTEMA] NODO CENTRAL INICIADO: Módulo C2 Optimizado.");
 
         addBehaviour(new CyclicBehaviour() {
             public void action() {
@@ -27,16 +27,18 @@ public class AgenteCentral extends Agent {
                     String tipoEmergencia = msg.getContent();
                     System.out.println("\n[ALERTA ENTRANTE] >>> Solicitud: " + tipoEmergencia);
 
-                    double incLat = 10.3700 + (10.4500 - 10.3700) * new Random().nextDouble();
-                    double incLon = -75.5600 + (-75.4600 - -75.5600) * new Random().nextDouble();
+                    double incLat = 10.3900 + (10.4400 - 10.3900) * new Random().nextDouble();
+                    double incLon = -75.5500 + (-75.4900 - -75.5500) * new Random().nextDouble();
 
-                    // Notificar al familiar (Solo 1 vez en caso de accidente)
                     String zonaEvento = MapaCartagena.obtenerNombreZona(incLat, incLon);
+
                     if (tipoEmergencia.equals("ACCIDENTE")) {
                         ACLMessage resumen = new ACLMessage(ACLMessage.INFORM);
                         resumen.addReceiver(new AID(contacto, AID.ISLOCALNAME));
-                        resumen.setContent("SISTEMA C2: ACCIDENTE DE TRÁNSITO en " + zonaEvento + ". Múltiples unidades en movilización.");
+                        resumen.setContent("🚨 SAC-CTG: ACCIDENTE en " + zonaEvento + ". Unidades de Salud, Policía y Bomberos en camino.");
                         myAgent.send(resumen);
+
+                        System.out.println("[PROTOCOLO NIVEL 3] Activando Despacho Multi-Agencia.");
 
                         myAgent.addBehaviour(new CoordinarDespacho("servicio-policia", incLat, incLon, tipoEmergencia, true));
                         myAgent.addBehaviour(new CoordinarDespacho("servicio-medico", incLat, incLon, tipoEmergencia, true));
@@ -77,12 +79,8 @@ public class AgenteCentral extends Agent {
                 DFAgentDescription[] result = DFService.search(myAgent, template);
 
                 if (result.length > 0) {
-                    // Log para ver cuántos agentes hay disponibles
-                    System.out.println("   [BUSQUEDA] " + vectorRespuesta + ": Se encontraron " + result.length + " unidades disponibles. Iniciando Licitación...");
-
                     ACLMessage cfp = new ACLMessage(ACLMessage.CFP);
                     for (DFAgentDescription agent : result) cfp.addReceiver(agent.getName());
-
                     String contenido = tipoIncidente + "#" + String.format("%.4f", lat).replace(',', '.') + "," + String.format("%.4f", lon).replace(',', '.');
                     cfp.setContent(contenido);
                     myAgent.send(cfp);
@@ -91,17 +89,11 @@ public class AgenteCentral extends Agent {
                     int etaMinimo = 9999;
                     long inicio = System.currentTimeMillis();
 
-                    // Esperamos ofertas (2 segundos)
                     while(System.currentTimeMillis() - inicio < 2000) {
                         MessageTemplate mt = MessageTemplate.MatchPerformative(ACLMessage.PROPOSE);
                         ACLMessage resp = myAgent.receive(mt);
                         if (resp != null) {
                             int eta = Integer.parseInt(resp.getContent());
-
-                            // --- LÍNEA NUEVA: MUESTRA LA COMPETENCIA EN CONSOLA ---
-                            System.out.println("      >> [OFERTA] " + resp.getSender().getLocalName() + " reporta ETA: " + eta + " min.");
-                            // ------------------------------------------------------
-
                             if (eta < etaMinimo) { etaMinimo = eta; propuestaOptima = resp; }
                         }
                     }
@@ -113,23 +105,30 @@ public class AgenteCentral extends Agent {
                         accept.setContent("ORDEN DE DESPACHO CONFIRMADA");
                         myAgent.send(accept);
 
+                        String destino = "En sitio";
+                        if (vectorRespuesta.contains("medico")) destino = "CLÍNICA MÁS CERCANA EN " + zonaOperativa;
+                        else if (vectorRespuesta.contains("policia")) destino = "CAI DE " + zonaOperativa;
+                        else if (vectorRespuesta.contains("fuego")) destino = "PUNTO DE CONFLAGRACIÓN";
+
+
                         if (!modoSilencioso) {
                             ACLMessage info = new ACLMessage(ACLMessage.INFORM);
-                            info.addReceiver(new AID(contacto, AID.ISLOCALNAME));
-                            info.setContent("SISTEMA C2: Recurso " + unidadAdjudicada + " (" + vectorRespuesta + ") movilizado a " + zonaOperativa);
+                            info.addReceiver(new AID("MamaDeJuan", AID.ISLOCALNAME));
+                            info.setContent("SAC-CTG: Unidad " + unidadAdjudicada + " llegando a " + zonaOperativa + ".");
                             myAgent.send(info);
                         }
 
                         System.out.println("\n[REPORTE DE OPERACIÓN] :: VECTOR " + vectorRespuesta.toUpperCase());
                         System.out.println("   > UBICACIÓN:   " + zonaOperativa);
-                        System.out.println("   > GANADOR:     " + unidadAdjudicada);
-                        System.out.println("   > MEJOR ETA:   " + etaMinimo + " min");
-                        System.out.println("   > ESTADO:      DESPACHADO / EN RUTA");
+                        System.out.println("   > RECURSO:     " + unidadAdjudicada);
+                        System.out.println("   > DESTINO:     " + destino);
+                        System.out.println("   > ESTADO:      DESPACHADO");
+
                     } else {
-                        System.out.println("[ALERTA CRÍTICA] " + vectorRespuesta + ": Ninguna unidad pudo ofertar.");
+                        System.out.println("[ALERTA CRÍTICA] " + vectorRespuesta + ": Sin disponibilidad.");
                     }
                 } else {
-                    System.out.println("[ERROR SISTEMA] " + vectorRespuesta + ": No hay agentes registrados.");
+                    System.out.println("[ERROR SISTEMA] " + vectorRespuesta + ": No hay agentes.");
                 }
             } catch (Exception e) { e.printStackTrace(); }
         }
