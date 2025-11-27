@@ -36,15 +36,13 @@ public class AgenteBombero extends Agent {
     };
 
     protected void setup() {
-        for (int i = 1; i <= 10; i++) {
-            int baseIdx = (i - 1) % BASES_REALES.length;
-            String base = BASES_REALES[baseIdx][0];
-            double lat = Double.parseDouble(BASES_REALES[baseIdx][1]);
-            double lon = Double.parseDouble(BASES_REALES[baseIdx][2]);
-
-            UnidadBomberos u = new UnidadBomberos("Maquina-" + String.format("%02d", i), base, lat, lon);
-            if (Math.random() > 0.8) { u.estado = "OCUPADO"; u.nivelTarea = 2; }
-            flota.add(u);
+        int contador = 1;
+        for (int i = 0; i < BASES_REALES.length; i++) {
+            for(int j=0; j<2; j++) {
+                UnidadBomberos u = new UnidadBomberos("Maquina-" + String.format("%02d", contador++), BASES_REALES[i][0], Double.parseDouble(BASES_REALES[i][1]), Double.parseDouble(BASES_REALES[i][2]));
+                if (Math.random() > 0.8) { u.estado = "OCUPADO"; u.nivelTarea = 2; }
+                flota.add(u);
+            }
         }
 
         DFAgentDescription dfd = new DFAgentDescription();
@@ -55,7 +53,7 @@ public class AgenteBombero extends Agent {
         dfd.addServices(sd);
         try { DFService.register(this, dfd); } catch (Exception e) { e.printStackTrace(); }
 
-        System.out.println("[RED FUEGO] Estación Central: Online. Controlando " + flota.size() + " máquinas.");
+        System.out.println("[RED FUEGO] Central de Bomberos Online (" + flota.size() + " máquinas).");
 
         addBehaviour(new CyclicBehaviour() {
             public void action() {
@@ -68,22 +66,37 @@ public class AgenteBombero extends Agent {
                 if (msg != null) {
                     if (msg.getPerformative() == ACLMessage.CFP) {
                         String[] content = msg.getContent().split("#");
-                        String[] coords = content[1].split(",");
-                        double targetLat = Double.parseDouble(coords[0]);
-                        double targetLon = Double.parseDouble(coords[1]);
-                        int prioridadNueva = Integer.parseInt(content[2]);
+                        double targetLat = Double.parseDouble(content[1].split(",")[0]);
+                        double targetLon = Double.parseDouble(content[1].split(",")[1]);
+                        int prioridadEmergencia = Integer.parseInt(content[2]);
+
+                        System.out.println("\n--- 🔥 SIMULACIÓN DE LICITACIÓN (BOMBEROS) ---");
 
                         UnidadBomberos mejorUnidad = null;
                         int mejorETA = Integer.MAX_VALUE;
 
                         for (UnidadBomberos u : flota) {
-                            boolean disponible = false;
-                            if (u.estado.equals("LIBRE")) disponible = true;
-                            else if (u.estado.equals("OCUPADO") && prioridadNueva > u.nivelTarea) disponible = true;
+                            double dist = Math.sqrt(Math.pow(u.lat - targetLat, 2) + Math.pow(u.lon - targetLon, 2)) * 111;
+                            int eta = (int) (dist * 5);
 
-                            if (disponible) {
-                                double dist = Math.sqrt(Math.pow(u.lat - targetLat, 2) + Math.pow(u.lon - targetLon, 2));
-                                int eta = (int) (dist * 1500);
+                            String decision = "DESCARTADO";
+                            boolean esCandidato = false;
+
+                            if (u.estado.equals("LIBRE")) {
+                                decision = "CANDIDATO";
+                                esCandidato = true;
+                            } else {
+                                if (prioridadEmergencia >= 3 && u.nivelTarea < 3) {
+                                    decision = "LIBERAR (Incendio Mayor)";
+                                    esCandidato = true;
+                                } else {
+                                    decision = "OCUPADO";
+                                }
+                            }
+
+                            System.out.printf("   > %-10s | %-20s | Dist: %4.1f km | %s\n", u.id, u.base, dist, decision);
+
+                            if (esCandidato) {
                                 if (eta < mejorETA) {
                                     mejorETA = eta;
                                     mejorUnidad = u;
@@ -92,6 +105,7 @@ public class AgenteBombero extends Agent {
                         }
 
                         if (mejorUnidad != null) {
+                            System.out.println("   >>> GANADOR: " + mejorUnidad.id + "\n");
                             ACLMessage propose = msg.createReply();
                             propose.setPerformative(ACLMessage.PROPOSE);
                             String ubicacion = String.format("%.4f", mejorUnidad.lat).replace(',', '.') + "," + String.format("%.4f", mejorUnidad.lon).replace(',', '.');
@@ -107,7 +121,7 @@ public class AgenteBombero extends Agent {
                                 if (u.id.equals(idAsignada)) {
                                     u.estado = "OCUPADO";
                                     u.nivelTarea = 3;
-                                    System.out.println(">> [DESPACHO] " + u.id + " activada desde " + u.base);
+                                    System.out.println(">> [DESPACHO] " + u.id + " activada.");
                                     break;
                                 }
                             }

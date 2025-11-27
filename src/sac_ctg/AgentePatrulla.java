@@ -32,30 +32,22 @@ public class AgentePatrulla extends Agent {
     private final String[][] BASES_REALES = {
             {"CAI Laguito (Bocagrande)", "10.3925", "-75.5585"},
             {"CAI Centro Histórico", "10.4230", "-75.5490"},
-            {"Estación Virgen y Turística (Gaviotas)", "10.4080", "-75.4950"},
+            {"Estación Virgen y Turística", "10.4080", "-75.4950"},
             {"Estación Caracoles", "10.3950", "-75.5150"},
             {"CAI Blas de Lezo", "10.3920", "-75.5120"},
             {"CAI Socorro", "10.3850", "-75.5100"},
             {"CAI Nelson Mandela", "10.3700", "-75.4900"},
             {"CAI La Cordialidad", "10.3800", "-75.4800"},
             {"CAI Fredonia", "10.3750", "-75.5000"},
-            {"CAI San José de Los Campanos", "10.3550", "-75.4750"},
+            {"CAI San José Campanos", "10.3550", "-75.4750"},
             {"CAI Pasacaballos", "10.3000", "-75.5200"},
             {"CAI Turbaco", "10.3300", "-75.4100"}
     };
 
     protected void setup() {
         for (int i = 0; i < BASES_REALES.length; i++) {
-            String base = BASES_REALES[i][0];
-            double lat = Double.parseDouble(BASES_REALES[i][1]);
-            double lon = Double.parseDouble(BASES_REALES[i][2]);
-
-            UnidadPolicial u = new UnidadPolicial("Patrulla-" + String.format("%02d", i + 1), base, lat, lon);
-
-            if (Math.random() > 0.8) {
-                u.estado = "OCUPADO";
-                u.nivelTarea = 1;
-            }
+            UnidadPolicial u = new UnidadPolicial("Patrulla-" + String.format("%02d", i + 1), BASES_REALES[i][0], Double.parseDouble(BASES_REALES[i][1]), Double.parseDouble(BASES_REALES[i][2]));
+            if (Math.random() > 0.7) { u.estado = "OCUPADO"; u.nivelTarea = 1; } // Simular ocupación leve
             flota.add(u);
         }
 
@@ -67,7 +59,7 @@ public class AgentePatrulla extends Agent {
         dfd.addServices(sd);
         try { DFService.register(this, dfd); } catch (Exception e) { e.printStackTrace(); }
 
-        System.out.println("[RED TÁCTICA] Central de Patrullas: Online. Controlando " + flota.size() + " unidades en Cartagena y alrededores.");
+        System.out.println("[RED TÁCTICA] Central Policial Online (" + flota.size() + " unidades).");
 
         addBehaviour(new CyclicBehaviour() {
             public void action() {
@@ -80,22 +72,38 @@ public class AgentePatrulla extends Agent {
                 if (msg != null) {
                     if (msg.getPerformative() == ACLMessage.CFP) {
                         String[] content = msg.getContent().split("#");
-                        String[] coords = content[1].split(",");
-                        double targetLat = Double.parseDouble(coords[0]);
-                        double targetLon = Double.parseDouble(coords[1]);
-                        int prioridadNueva = Integer.parseInt(content[2]);
+                        double targetLat = Double.parseDouble(content[1].split(",")[0]);
+                        double targetLon = Double.parseDouble(content[1].split(",")[1]);
+                        int prioridadEmergencia = Integer.parseInt(content[2]);
+
+                        System.out.println("\n--- 👮 SIMULACIÓN DE LICITACIÓN (POLICÍA) ---");
+                        System.out.println("Emergencia Nivel " + prioridadEmergencia + " detectada. Evaluando flota...");
 
                         UnidadPolicial mejorUnidad = null;
                         int mejorETA = Integer.MAX_VALUE;
 
                         for (UnidadPolicial u : flota) {
-                            boolean disponible = false;
-                            if (u.estado.equals("LIBRE")) disponible = true;
-                            else if (u.estado.equals("OCUPADO") && prioridadNueva > u.nivelTarea) disponible = true;
+                            double dist = Math.sqrt(Math.pow(u.lat - targetLat, 2) + Math.pow(u.lon - targetLon, 2)) * 111;
+                            int eta = (int) (dist * 3);
 
-                            if (disponible) {
-                                double dist = Math.sqrt(Math.pow(u.lat - targetLat, 2) + Math.pow(u.lon - targetLon, 2));
-                                int eta = (int) (dist * 1000);
+                            String decision = "DESCARTADO";
+                            boolean esCandidato = false;
+
+                            if (u.estado.equals("LIBRE")) {
+                                decision = "CANDIDATO (Libre)";
+                                esCandidato = true;
+                            } else {
+                                if (prioridadEmergencia >= 3 && u.nivelTarea < 3) {
+                                    decision = "CANDIDATO (Liberar por Urgencia)";
+                                    esCandidato = true;
+                                } else {
+                                    decision = "OCUPADO (No interrumpir)";
+                                }
+                            }
+
+                            System.out.printf("   > %-12s | %s | Dist: %4.1f km (%2d min) | %s\n", u.id, u.base, dist, eta, decision);
+
+                            if (esCandidato) {
                                 if (eta < mejorETA) {
                                     mejorETA = eta;
                                     mejorUnidad = u;
@@ -104,13 +112,14 @@ public class AgentePatrulla extends Agent {
                         }
 
                         if (mejorUnidad != null) {
+                            System.out.println("   >>> GANADOR: " + mejorUnidad.id + " (" + mejorUnidad.base + ")\n");
                             ACLMessage propose = msg.createReply();
                             propose.setPerformative(ACLMessage.PROPOSE);
-
                             String ubicacion = String.format("%.4f", mejorUnidad.lat).replace(',', '.') + "," + String.format("%.4f", mejorUnidad.lon).replace(',', '.');
-
                             propose.setContent(mejorETA + "#" + ubicacion + "#" + mejorUnidad.base + "#" + mejorUnidad.id);
                             myAgent.send(propose);
+                        } else {
+                            System.out.println("   >>> NINGUNA UNIDAD DISPONIBLE.\n");
                         }
                     }
                     else if (msg.getPerformative() == ACLMessage.ACCEPT_PROPOSAL) {
@@ -121,7 +130,7 @@ public class AgentePatrulla extends Agent {
                                 if (u.id.equals(idAsignada)) {
                                     u.estado = "OCUPADO";
                                     u.nivelTarea = 3;
-                                    System.out.println(">> [DESPACHO] " + u.id + " asignada y saliendo de " + u.base);
+                                    System.out.println(">> [DESPACHO] " + u.id + " asignada. Estado actualizado a OCUPADO.");
                                     break;
                                 }
                             }
