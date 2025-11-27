@@ -1,89 +1,91 @@
 package sac_ctg;
 
 import jade.core.Agent;
-import jade.core.AID;
 import jade.core.behaviours.CyclicBehaviour;
+import jade.lang.acl.ACLMessage;
+import jade.lang.acl.MessageTemplate;
 import jade.domain.DFService;
 import jade.domain.FIPAAgentManagement.DFAgentDescription;
 import jade.domain.FIPAAgentManagement.ServiceDescription;
-import jade.domain.FIPAException;
-import jade.lang.acl.ACLMessage;
-import jade.lang.acl.MessageTemplate;
 import java.util.Random;
 
 public class AgenteBombero extends Agent {
     private double latitud, longitud;
+    private String nombreBase;
+    private String estado = "LIBRE";
+    private int nivelTareaActual = 0;
+
+    private final String[][] BASES_REALES = {
+            {"Estación Santa Lucía (Central)", "10.4050", "-75.5250"},
+            {"Estación Bocagrande", "10.4010", "-75.5560"},
+            {"Estación Bosque", "10.3850", "-75.5200"}
+    };
 
     protected void setup() {
-        this.latitud = 10.3800 + (10.4400 - 10.3800) * new Random().nextDouble();
-        this.longitud = -75.5500 + (-75.4900 - -75.5500) * new Random().nextDouble();
+        int idx = new Random().nextInt(BASES_REALES.length);
+        this.nombreBase = BASES_REALES[idx][0];
+        this.latitud = Double.parseDouble(BASES_REALES[idx][1]);
+        this.longitud = Double.parseDouble(BASES_REALES[idx][2]);
 
-        String miZona = MapaCartagena.obtenerNombreZona(this.latitud, this.longitud);
+        if (Math.random() > 0.8) {
+            estado = "OCUPADO";
+            nivelTareaActual = 2;
+        }
 
         DFAgentDescription dfd = new DFAgentDescription();
         dfd.setName(getAID());
         ServiceDescription sd = new ServiceDescription();
         sd.setType("servicio-fuego");
-        sd.setName("Unidad-Bomberos-CTG");
+        sd.setName("Cuerpo-Bomberos");
         dfd.addServices(sd);
-        try { DFService.register(this, dfd); } catch (FIPAException fe) { fe.printStackTrace(); }
+        try { DFService.register(this, dfd); } catch (Exception e) { e.printStackTrace(); }
 
-        System.out.printf("[RED FUEGO] BOMBERO %s: Online en %s.%n", getLocalName(), miZona);
+        System.out.println("[RED FUEGO] " + getLocalName() + ": Online en " + nombreBase);
 
         addBehaviour(new CyclicBehaviour() {
             public void action() {
-                MessageTemplate mt = MessageTemplate.MatchPerformative(ACLMessage.CFP);
+                MessageTemplate mt = MessageTemplate.or(
+                        MessageTemplate.MatchPerformative(ACLMessage.CFP),
+                        MessageTemplate.MatchPerformative(ACLMessage.ACCEPT_PROPOSAL)
+                );
                 ACLMessage msg = myAgent.receive(mt);
 
                 if (msg != null) {
-                    boolean autorizado = consultarEstacion();
+                    if (msg.getPerformative() == ACLMessage.CFP) {
+                        String[] content = msg.getContent().split("#");
+                        String[] coords = content[1].split(",");
+                        double targetLat = Double.parseDouble(coords[0]);
+                        double targetLon = Double.parseDouble(coords[1]);
+                        int prioridadNueva = Integer.parseInt(content[2]);
 
-                    if (autorizado) {
-                        try {
-                            String[] partes = msg.getContent().split("#");
-                            String[] coords = partes[1].split(",");
-                            double targetLat = Double.parseDouble(coords[0]);
-                            double targetLon = Double.parseDouble(coords[1]);
+                        boolean puedeAtender = false;
 
-                            double distKm = Math.sqrt(Math.pow((targetLat - latitud)*111, 2) + Math.pow((targetLon - longitud)*111, 2));
+                        if (estado.equals("LIBRE")) puedeAtender = true;
+                        else if (estado.equals("OCUPADO") && prioridadNueva > nivelTareaActual) {
+                            puedeAtender = true;
+                        }
 
-                            int eta = (int) ((distKm / 35.0) * 60) + 3;
+                        if (puedeAtender) {
+                            double distancia = Math.sqrt(Math.pow(latitud - targetLat, 2) + Math.pow(longitud - targetLon, 2));
+                            int eta = (int) (distancia * 1500);
 
-                            ACLMessage reply = msg.createReply();
-                            reply.setPerformative(ACLMessage.PROPOSE);
-                            reply.setContent(String.valueOf(eta));
-                            myAgent.send(reply);
+                            ACLMessage propose = msg.createReply();
+                            propose.setPerformative(ACLMessage.PROPOSE);
 
-                        } catch (Exception e) { e.printStackTrace(); }
+                            String miUbicacion = String.format("%.4f", latitud).replace(',', '.') + "," + String.format("%.4f", longitud).replace(',', '.');
+                            propose.setContent(eta + "#" + miUbicacion + "#" + nombreBase);
+
+                            myAgent.send(propose);
+                        }
                     }
-                } else { block(); }
+                    else if (msg.getPerformative() == ACLMessage.ACCEPT_PROPOSAL) {
+                        estado = "OCUPADO";
+                        nivelTareaActual = 3;
+                    }
+                } else {
+                    block();
+                }
             }
         });
-    }
-
-    private boolean consultarEstacion() {
-        AID idEstacion = buscarServicio("estacion-bomberos");
-        if(idEstacion == null) return true; // Si no hay estación, opera autónomo
-
-        ACLMessage request = new ACLMessage(ACLMessage.REQUEST);
-        request.addReceiver(idEstacion);
-        request.setContent("SOLICITUD-RECURSOS-AGUA");
-
-        send(request);
-
-        ACLMessage respuesta = blockingReceive(MessageTemplate.MatchSender(idEstacion), 2000);
-        return respuesta != null && respuesta.getPerformative() == ACLMessage.CONFIRM;
-    }
-
-    private AID buscarServicio(String tipo) {
-        DFAgentDescription template = new DFAgentDescription();
-        ServiceDescription sd = new ServiceDescription();
-        sd.setType(tipo);
-        template.addServices(sd);
-        try {
-            DFAgentDescription[] result = DFService.search(this, template);
-            if (result.length > 0) return result[0].getName();
-        } catch (Exception e) {}
-        return null;
     }
 }

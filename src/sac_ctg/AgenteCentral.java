@@ -9,45 +9,54 @@ import jade.lang.acl.MessageTemplate;
 import jade.domain.DFService;
 import jade.domain.FIPAAgentManagement.DFAgentDescription;
 import jade.domain.FIPAAgentManagement.ServiceDescription;
-import java.util.Random;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 
 public class AgenteCentral extends Agent {
 
-    private String contacto = "MamaDeJuan";
-
     protected void setup() {
-        System.out.println("[SISTEMA] NODO CENTRAL INICIADO: Módulo C2 Optimizado.");
-
+        System.out.println("[SISTEMA] NODO CENTRAL INICIADO.");
         addBehaviour(new CyclicBehaviour() {
             public void action() {
-                MessageTemplate mt = MessageTemplate.MatchPerformative(ACLMessage.REQUEST);
+                MessageTemplate mt = MessageTemplate.or(
+                        MessageTemplate.MatchPerformative(ACLMessage.REQUEST),
+                        MessageTemplate.MatchPerformative(ACLMessage.PROPAGATE)
+                );
                 ACLMessage msg = myAgent.receive(mt);
 
                 if (msg != null) {
-                    String tipoEmergencia = msg.getContent();
-                    System.out.println("\n[ALERTA ENTRANTE] >>> Solicitud: " + tipoEmergencia);
+                    if (msg.getPerformative() == ACLMessage.REQUEST) {
+                        String contenido = msg.getContent();
+                        String[] partes = contenido.split("#");
 
-                    double incLat = 10.3900 + (10.4400 - 10.3900) * new Random().nextDouble();
-                    double incLon = -75.5500 + (-75.4900 - -75.5500) * new Random().nextDouble();
+                        String tipoEmergencia = partes[0];
+                        int prioridad = 2;
+                        double incLat = 10.4200;
+                        double incLon = -75.5500;
 
-                    String zonaEvento = MapaCartagena.obtenerNombreZona(incLat, incLon);
+                        try {
+                            if (partes.length >= 4) {
+                                prioridad = Integer.parseInt(partes[1]);
+                                incLat = Double.parseDouble(partes[2].replace(",", "."));
+                                incLon = Double.parseDouble(partes[3].replace(",", "."));
+                            }
+                        } catch (Exception e) {}
 
-                    if (tipoEmergencia.equals("ACCIDENTE")) {
-                        ACLMessage resumen = new ACLMessage(ACLMessage.INFORM);
-                        resumen.addReceiver(new AID(contacto, AID.ISLOCALNAME));
-                        resumen.setContent("🚨 SAC-CTG: ACCIDENTE en " + zonaEvento + ". Unidades de Salud, Policía y Bomberos en camino.");
-                        myAgent.send(resumen);
+                        String zonaEvento = MapaCartagena.obtenerNombreZona(incLat, incLon);
+                        System.out.println("\n[ALERTA] >>> " + tipoEmergencia + " (Nivel " + prioridad + ") en " + zonaEvento);
 
-                        System.out.println("[PROTOCOLO NIVEL 3] Activando Despacho Multi-Agencia.");
-
-                        myAgent.addBehaviour(new CoordinarDespacho("servicio-policia", incLat, incLon, tipoEmergencia, true));
-                        myAgent.addBehaviour(new CoordinarDespacho("servicio-medico", incLat, incLon, tipoEmergencia, true));
-                        myAgent.addBehaviour(new CoordinarDespacho("servicio-fuego", incLat, incLon, tipoEmergencia, true));
-                    } else {
-                        String servicio = "servicio-policia";
-                        if (tipoEmergencia.equals("SALUD")) servicio = "servicio-medico";
-                        else if (tipoEmergencia.equals("INCENDIO")) servicio = "servicio-fuego";
-                        myAgent.addBehaviour(new CoordinarDespacho(servicio, incLat, incLon, tipoEmergencia, false));
+                        if (tipoEmergencia.equals("ACCIDENTE")) {
+                            myAgent.addBehaviour(new CoordinarDespacho("servicio-policia", incLat, incLon, tipoEmergencia, prioridad));
+                            myAgent.addBehaviour(new CoordinarDespacho("servicio-medico", incLat, incLon, tipoEmergencia, prioridad));
+                            myAgent.addBehaviour(new CoordinarDespacho("servicio-fuego", incLat, incLon, tipoEmergencia, prioridad));
+                        } else {
+                            String servicio = "servicio-policia";
+                            if (tipoEmergencia.equals("SALUD")) servicio = "servicio-medico";
+                            else if (tipoEmergencia.equals("INCENDIO")) servicio = "servicio-fuego";
+                            myAgent.addBehaviour(new CoordinarDespacho(servicio, incLat, incLon, tipoEmergencia, prioridad));
+                        }
                     }
                 } else { block(); }
             }
@@ -58,19 +67,18 @@ public class AgenteCentral extends Agent {
         private String vectorRespuesta;
         private double lat, lon;
         private String tipoIncidente;
-        private boolean modoSilencioso;
+        private int nivelPrioridad;
 
-        public CoordinarDespacho(String servicio, double lat, double lon, String tipo, boolean silencio) {
+        public CoordinarDespacho(String servicio, double lat, double lon, String tipo, int nivel) {
             this.vectorRespuesta = servicio;
             this.lat = lat;
             this.lon = lon;
             this.tipoIncidente = tipo;
-            this.modoSilencioso = silencio;
+            this.nivelPrioridad = nivel;
         }
 
         public void action() {
             String zonaOperativa = MapaCartagena.obtenerNombreZona(lat, lon);
-
             try {
                 DFAgentDescription template = new DFAgentDescription();
                 ServiceDescription sd = new ServiceDescription();
@@ -78,57 +86,84 @@ public class AgenteCentral extends Agent {
                 template.addServices(sd);
                 DFAgentDescription[] result = DFService.search(myAgent, template);
 
+                ACLMessage informeWeb = new ACLMessage(ACLMessage.INFORM);
+                informeWeb.addReceiver(new AID("Interfaz", AID.ISLOCALNAME));
+
                 if (result.length > 0) {
                     ACLMessage cfp = new ACLMessage(ACLMessage.CFP);
                     for (DFAgentDescription agent : result) cfp.addReceiver(agent.getName());
-                    String contenido = tipoIncidente + "#" + String.format("%.4f", lat).replace(',', '.') + "," + String.format("%.4f", lon).replace(',', '.');
+
+                    String contenido = tipoIncidente + "#" + String.format("%.4f", lat).replace(',', '.') + "," + String.format("%.4f", lon).replace(',', '.') + "#" + nivelPrioridad;
                     cfp.setContent(contenido);
                     myAgent.send(cfp);
 
-                    ACLMessage propuestaOptima = null;
-                    int etaMinimo = 9999;
+                    List<ACLMessage> propuestas = new ArrayList<>();
                     long inicio = System.currentTimeMillis();
 
-                    while(System.currentTimeMillis() - inicio < 2000) {
+                    while(System.currentTimeMillis() - inicio < 2500) {
                         MessageTemplate mt = MessageTemplate.MatchPerformative(ACLMessage.PROPOSE);
                         ACLMessage resp = myAgent.receive(mt);
                         if (resp != null) {
-                            int eta = Integer.parseInt(resp.getContent());
-                            if (eta < etaMinimo) { etaMinimo = eta; propuestaOptima = resp; }
+                            propuestas.add(resp);
                         }
                     }
 
-                    if (propuestaOptima != null) {
+                    if (!propuestas.isEmpty()) {
+                        Collections.sort(propuestas, new Comparator<ACLMessage>() {
+                            @Override
+                            public int compare(ACLMessage m1, ACLMessage m2) {
+                                int eta1 = Integer.parseInt(m1.getContent().split("#")[0]);
+                                int eta2 = Integer.parseInt(m2.getContent().split("#")[0]);
+                                return Integer.compare(eta1, eta2);
+                            }
+                        });
+
+                        ACLMessage propuestaOptima = propuestas.get(0);
+
+                        String[] datosGanador = propuestaOptima.getContent().split("#");
+                        int etaMinimo = Integer.parseInt(datosGanador[0]);
+                        String coordsGanador = datosGanador.length > 1 ? datosGanador[1] : "0,0";
+                        String nombreRealBase = datosGanador.length > 2 ? datosGanador[2] : "";
+
                         String unidadAdjudicada = propuestaOptima.getSender().getLocalName();
+
                         ACLMessage accept = propuestaOptima.createReply();
                         accept.setPerformative(ACLMessage.ACCEPT_PROPOSAL);
-                        accept.setContent("ORDEN DE DESPACHO CONFIRMADA");
+                        accept.setContent("ORDEN CONFIRMADA");
                         myAgent.send(accept);
 
-                        String destino = "En sitio";
-                        if (vectorRespuesta.contains("medico")) destino = "CLÍNICA MÁS CERCANA EN " + zonaOperativa;
-                        else if (vectorRespuesta.contains("policia")) destino = "CAI DE " + zonaOperativa;
-                        else if (vectorRespuesta.contains("fuego")) destino = "PUNTO DE CONFLAGRACIÓN";
-
-
-                        if (!modoSilencioso) {
-                            ACLMessage info = new ACLMessage(ACLMessage.INFORM);
-                            info.addReceiver(new AID("MamaDeJuan", AID.ISLOCALNAME));
-                            info.setContent("SAC-CTG: Unidad " + unidadAdjudicada + " llegando a " + zonaOperativa + ".");
-                            myAgent.send(info);
+                        for (int i = 1; i < propuestas.size(); i++) {
+                            ACLMessage reject = propuestas.get(i).createReply();
+                            reject.setPerformative(ACLMessage.REJECT_PROPOSAL);
+                            myAgent.send(reject);
                         }
 
-                        System.out.println("\n[REPORTE DE OPERACIÓN] :: VECTOR " + vectorRespuesta.toUpperCase());
-                        System.out.println("   > UBICACIÓN:   " + zonaOperativa);
-                        System.out.println("   > RECURSO:     " + unidadAdjudicada);
-                        System.out.println("   > DESTINO:     " + destino);
-                        System.out.println("   > ESTADO:      DESPACHADO");
+                        String origenMostrar = "";
+                        if (!nombreRealBase.isEmpty()) {
+                            origenMostrar = nombreRealBase;
+                        } else {
+                            String[] c = coordsGanador.split(",");
+                            origenMostrar = MapaCartagena.obtenerNombreZona(Double.parseDouble(c[0]), Double.parseDouble(c[1]));
+                        }
+
+                        String destinoUsuario = zonaOperativa + " (" + String.format("%.4f", lat) + ", " + String.format("%.4f", lon) + ")";
+                        String datosParaWeb = vectorRespuesta + "#" + unidadAdjudicada + "#" + etaMinimo + "#" + zonaOperativa + "#" + destinoUsuario + "#" + origenMostrar;
+
+                        informeWeb.setContent(datosParaWeb);
+                        myAgent.send(informeWeb);
+
+                        System.out.println("[REPORTE] " + vectorRespuesta.toUpperCase() + " -> " + unidadAdjudicada + " (Origen: " + origenMostrar + ")");
 
                     } else {
-                        System.out.println("[ALERTA CRÍTICA] " + vectorRespuesta + ": Sin disponibilidad.");
+                        String razon = "Todas las unidades ocupadas/lejanas";
+                        String datosParaWeb = vectorRespuesta + "#FALLO#0#" + zonaOperativa + "#" + razon;
+                        informeWeb.setContent(datosParaWeb);
+                        myAgent.send(informeWeb);
                     }
                 } else {
-                    System.out.println("[ERROR SISTEMA] " + vectorRespuesta + ": No hay agentes.");
+                    String datosParaWeb = vectorRespuesta + "#FALLO#0#" + zonaOperativa + "#Sin Personal Online";
+                    informeWeb.setContent(datosParaWeb);
+                    myAgent.send(informeWeb);
                 }
             } catch (Exception e) { e.printStackTrace(); }
         }
