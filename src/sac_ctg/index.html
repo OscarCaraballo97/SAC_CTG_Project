@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SAC-CTG Alerta Ciudadana</title>
+    <style>
+        /* Estilos CSS básicos para la interfaz */
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f4f4; }
+        .container { max-width: 400px; margin: auto; padding: 20px; background: white; border-radius: 8px; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        input, button, select { width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        button { cursor: pointer; color: white; border: none; }
+
+        /* Estilos específicos */
+        #alerta-btn { background-color: #dc3545; height: 150px; font-size: 24px; border-radius: 50%; width: 150px; margin: 30px auto; display: block; }
+        #alerta-btn:hover { background-color: #c82333; }
+        .opcion-btn { background-color: #007bff; }
+        .opcion-btn.bomberos { background-color: #ffc107; color: #333; }
+        .opcion-btn.policia { background-color: #28a745; }
+        .hidden { display: none; }
+
+        /* Estilos para la información de ubicación y contacto */
+        .info-box { margin-top: 15px; padding: 10px; border: 1px solid #ddd; background: #f9f9f9; border-radius: 4px; }
+        #recursos-disponibles ul { list-style-type: none; padding: 0; }
+        #recursos-disponibles li { padding: 5px 0; border-bottom: 1px dotted #ccc; }
+        #recursos-disponibles li:last-child { border-bottom: none; }
+
+        /* Estilos de botones de acción */
+        #cancelar-btn { background-color: #ff5733; margin-bottom: 10px; }
+        .nivel-btn.leve { background-color: #28a745; }
+        .nivel-btn.moderado { background-color: #ffc107; color: #333; }
+        .nivel-btn.critico { background-color: #dc3545; }
+        #incidente-mayor-btn { background-color: #6c757d; margin-bottom: 10px; }
+
+        .header-menu {
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        .logout-btn {
+            width: auto !important;
+            padding: 5px 10px !important;
+            background-color: #6c757d;
+            font-size: 14px;
+        }
+        .error-message {
+            color: red;
+            font-size: 0.9em;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+
+    <div id="init">
+        <h2>SAC-CTG</h2>
+        <p>Sistema de Alerta Ciudadana</p>
+        <button onclick="cambiarVista('login')">🔑 Iniciar Sesión</button>
+        <button onclick="cambiarVista('registro')" class="opcion-btn">➕ Registrarse</button>
+    </div>
+
+    <div id="login" class="hidden">
+        <h2>🔑 Iniciar Sesión</h2>
+        <form id="loginForm">
+            <input type="text" id="loginNombre" placeholder="Nombre de Usuario (Nombre)" required>
+            <input type="password" id="loginPassword" placeholder="Contraseña" required>
+            <button type="submit">Acceder</button>
+        </form>
+        <p id="loginError" class="error-message hidden">Usuario o contraseña incorrectos.</p>
+        <button onclick="cambiarVista('init')" class="logout-btn">Volver</button>
+    </div>
+
+    <div id="registro" class="hidden">
+        <h2>📝 Registro de Usuario</h2>
+        <form id="registroForm">
+            <input type="text" id="nombre" placeholder="Nombre de Usuario (Nombre)" required>
+            <input type="password" id="password" placeholder="Contraseña" required>
+            <input type="text" id="apellido" placeholder="Apellido" required>
+            <input type="number" id="edad" placeholder="Edad" required>
+            <input type="text" id="contactoEmergenciaNombre" placeholder="Nombre Contacto de Emergencia" required>
+            <input type="tel" id="contactoEmergenciaNumero" placeholder="Teléfono Contacto de Emergencia (Ej: 3001234567)" required>
+            <button type="submit">Registrar y Acceder</button>
+        </form>
+        <p id="registroError" class="error-message hidden">Este usuario ya existe.</p>
+        <button onclick="cambiarVista('init')" class="logout-btn">Volver</button>
+    </div>
+
+    <div id="modificarContacto" class="hidden">
+        <h2>✏️ Modificar Contacto de Emergencia</h2>
+        <form id="modificarContactoForm">
+            <input type="text" id="nuevoContactoNombre" placeholder="Nuevo Nombre Contacto de Emergencia" required>
+            <input type="tel" id="nuevoContactoNumero" placeholder="Nuevo Teléfono Contacto de Emergencia" required>
+            <button type="submit">Guardar Cambios</button>
+        </form>
+        <button onclick="cambiarVista('principal')" class="logout-btn">Volver</button>
+    </div>
+
+    <div id="principal" class="hidden">
+        <div class="header-menu">
+            <h2 style="margin: 0; flex-grow: 1;">¡Hola, <span id="usuarioActual">Usuario</span>!</h2>
+            <button onclick="cerrarSesion()" class="logout-btn">Cerrar Sesión</button>
+        </div>
+
+        <button onclick="mostrarModificarContacto()" style="background-color: #007bff; margin-top: 10px;">✏️ Modificar Contacto de Emergencia</button>
+
+        <p style="margin-top: 15px;">Presiona el botón rojo para iniciar una alerta en caso de emergencia.</p>
+        <button id="alerta-btn" onclick="mostrarOpciones()">🔴 ALERTA</button>
+
+        <div id="opciones-alerta" class="hidden">
+            <p>Selecciona el tipo de ayuda requerida:</p>
+            <button id="incidente-mayor-btn" onclick="mostrarOpcionesIncidente()">⚠️ Incidente Mayor (Prioridad)</button>
+
+            <p style="margin-top: 15px;">O selecciona ayuda directa:</p>
+            <button class="opcion-btn" onclick="enviarAlerta('ambulancia', 'Normal')">🚑 Ambulancia</button>
+            <button class="opcion-btn bomberos" onclick="enviarAlerta('bomberos', 'Normal')">🔥 Bomberos</button>
+            <button class="opcion-btn policia" onclick="enviarAlerta('policia', 'Normal')">🚓 Policía</button>
+        </div>
+
+        <div id="opciones-incidente" class="hidden">
+            <p>Selecciona el nivel de prioridad del incidente:</p>
+            <button class="nivel-btn leve" onclick="mostrarOpcionesAyuda('Leve')">Nivel 1 - LEVE (Baja Prioridad)</button>
+            <button class="nivel-btn moderado" onclick="mostrarOpcionesAyuda('Moderado')">Nivel 2 - MODERADO</button>
+            <button class="nivel-btn critico" onclick="mostrarOpcionesAyuda('Crítico')">Nivel 3 - CRÍTICO (Alta Prioridad)</button>
+            <button class="logout-btn" style="background-color: #6c757d; margin-top: 10px;" onclick="volverAOpcionesAlerta()">Volver a Opciones</button>
+        </div>
+
+        <div id="opciones-ayuda-prioridad" class="hidden">
+            <p>Ahora, selecciona el tipo de ayuda:</p>
+            <button class="opcion-btn" onclick="enviarAlerta('ambulancia')">🚑 Ambulancia</button>
+            <button class="opcion-btn bomberos" onclick="enviarAlerta('bomberos')">🔥 Bomberos</button>
+            <button class="opcion-btn policia" onclick="enviarAlerta('policia')">🚓 Policía</button>
+            <button class="logout-btn" style="background-color: #6c757d; margin-top: 10px;" onclick="volverAOpcionesIncidente()">Volver a Prioridad</button>
+        </div>
+    </div>
+
+    <div id="resultado" class="hidden">
+        <h2 id="titulo-resultado">✅ Alerta Enviada</h2>
+        <p id="mensaje-alerta"></p>
+
+        <div class="info-box">
+            <h4>Detalles de la Alerta:</h4>
+            <p>📍 **Ubicación del Usuario:** <strong id="ubicacion-usuario"></strong></p>
+            <p>📞 **WhatsApp Enviado a:** <strong id="whatsapp-info"></strong></p>
+            <p>🕒 **Tiempo Estimado de Llegada:** <strong id="tiempo-llegada"></strong></p>
+        </div>
+
+        <div id="recursos-disponibles" class="info-box">
+            <h4>Recursos Despachados:</h4>
+            <ul id="lista-recursos">
+            </ul>
+        </div>
+
+        <button id="cancelar-btn" onclick="cancelarAlerta()">❌ Cancelar Alerta</button>
+
+        <button onclick="volverAPrincipal()">Volver a la Pantalla Principal</button>
+    </div>
+
+</div>
+
+<script>
+    const DB_KEY = 'sac_ctg_users';
+    let currentUser = null; // Almacena el usuario logeado
+    let alertaActiva = { tipo: null, nivel: 'Normal', activa: false };
+
+    function loadUsers() {
+        const users = localStorage.getItem(DB_KEY);
+        return users ? JSON.parse(users) : {};
+    }
+
+    function saveUsers(users) {
+        localStorage.setItem(DB_KEY, JSON.stringify(users));
+    }
+
+    function obtenerNombreZona(lat, lon) {
+        if (lat > 10.4350) {
+            if (lon < -75.5100) return "CRESPO / AEROPUERTO";
+            return "LA BOQUILLA / ZONA NORTE";
+        }
+        if (lat > 10.4150) {
+            if (lon < -75.5450) return "CENTRO HISTÓRICO / SAN DIEGO";
+            if (lon < -75.5350) return "MARBELLA / CABRERO";
+            if (lon < -75.5250) return "TORICES / SANTA RITA";
+            return "CANAPOTE / DANIEL LEMAITRE";
+        }
+        if (lat > 10.3950 && lon < -75.5250) {
+            if (lon < -75.5580) return "EL LAGUITO";
+            if (lon < -75.5500) return "CASTILLOGRANDE / BOCAGRANDE";
+            if (lon < -75.5400) return "BAHÍA DE CARTAGENA";
+            if (lon < -75.5300) return "BARRIO MANGA";
+            return "PIE DE LA POPA / LO AMADOR";
+        }
+        if (lon < -75.5300) return "MAMONAL / ZONA INDUSTRIAL";
+        if (lon < -75.5100) return "EL BOSQUE / ALTO BOSQUE";
+        if (lon < -75.5000) return "EL SOCORRO / BLAS DE LEZO";
+        if (lon < -75.4900) return "SAN FERNANDO / TERNERA";
+        return "OLAYA HERRERA / EL POZÓN";
+    }
+
+    const recursosSimulados = {
+        'ambulancia': [
+            'Unidad Móvil 4 (Base Crespo)',
+            'Paramédico Juan Pérez',
+            'AgenteAmbulancia notificado'
+        ],
+        'bomberos': [
+            'Máquina 7 (Estación Bocagrande)',
+            'Equipo de Rescate Bravo',
+            'AgenteBombero notificado'
+        ],
+        'policia': [
+            'Patrulla CTG-021 (Sector Manga)',
+            'Oficial Laura Gómez',
+            'AgentePatrulla notificado'
+        ]
+    };
+
+    function cambiarVista(vista) {
+        document.getElementById('init').classList.add('hidden');
+        document.getElementById('login').classList.add('hidden');
+        document.getElementById('registro').classList.add('hidden');
+        document.getElementById('modificarContacto').classList.add('hidden'); // Añadido
+        document.getElementById('principal').classList.add('hidden');
+        document.getElementById('resultado').classList.add('hidden');
+        document.getElementById(vista).classList.remove('hidden');
+    }
+
+
+    document.getElementById('registroForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const users = loadUsers();
+
+        const nombre = document.getElementById('nombre').value;
+        const password = document.getElementById('password').value;
+        const errorElement = document.getElementById('registroError');
+
+        if (users[nombre]) {
+            errorElement.textContent = 'Este nombre de usuario ya está registrado.';
+            errorElement.classList.remove('hidden');
+            return;
+        }
+
+        const newUser = {
+            password: password,
+            apellido: document.getElementById('apellido').value,
+            edad: document.getElementById('edad').value,
+            contactoNombre: document.getElementById('contactoEmergenciaNombre').value,
+            contactoNumero: document.getElementById('contactoEmergenciaNumero').value,
+            ubicacion: obtenerUbicacionSimulada(),
+            nombre: nombre
+        };
+
+        users[nombre] = newUser;
+        saveUsers(users);
+
+        currentUser = newUser;
+        document.getElementById('usuarioActual').textContent = currentUser.nombre;
+
+        alert('¡Registro exitoso! Iniciando sesión automáticamente.');
+        document.getElementById('registroForm').reset();
+        errorElement.classList.add('hidden');
+        cambiarVista('principal');
+    });
+
+    document.getElementById('loginForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const users = loadUsers();
+        const nombre = document.getElementById('loginNombre').value;
+        const password = document.getElementById('loginPassword').value;
+        const errorElement = document.getElementById('loginError');
+
+        if (users[nombre] && users[nombre].password === password) {
+            currentUser = users[nombre];
+            document.getElementById('usuarioActual').textContent = currentUser.nombre;
+            document.getElementById('loginForm').reset();
+            errorElement.classList.add('hidden');
+            cambiarVista('principal');
+        } else {
+            errorElement.textContent = 'Usuario o contraseña incorrectos.';
+            errorElement.classList.remove('hidden');
+        }
+    });
+
+    document.getElementById('modificarContactoForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+
+        const nuevoNombre = document.getElementById('nuevoContactoNombre').value;
+        const nuevoNumero = document.getElementById('nuevoContactoNumero').value;
+
+        currentUser.contactoNombre = nuevoNombre;
+        currentUser.contactoNumero = nuevoNumero;
+
+        const users = loadUsers();
+        if (users[currentUser.nombre]) {
+            users[currentUser.nombre].contactoNombre = nuevoNombre;
+            users[currentUser.nombre].contactoNumero = nuevoNumero;
+            saveUsers(users);
+            alert("¡Contacto de emergencia actualizado exitosamente!");
+            document.getElementById('modificarContactoForm').reset();
+            cambiarVista('principal');
+        } else {
+            alert("Error: Usuario actual no encontrado en la base de datos.");
+            cerrarSesion();
+        }
+    });
+
+    function cerrarSesion() {
+        currentUser = null;
+        alertaActiva.activa = false;
+        alertaActiva.tipo = null;
+        alertaActiva.nivel = 'Normal';
+        alert("Has cerrado sesión.");
+        cambiarVista('login');
+    }
+
+    function mostrarModificarContacto() {
+        if (!currentUser) {
+            alert("Debes iniciar sesión.");
+            cambiarVista('login');
+            return;
+        }
+
+        document.getElementById('nuevoContactoNombre').value = currentUser.contactoNombre;
+        document.getElementById('nuevoContactoNumero').value = currentUser.contactoNumero;
+        cambiarVista('modificarContacto');
+    }
+
+    function mostrarOpcionesAyuda(nivel) {
+        alertaActiva.nivel = nivel;
+        document.getElementById('opciones-incidente').classList.add('hidden');
+        document.getElementById('opciones-ayuda-prioridad').classList.remove('hidden');
+    }
+
+    function mostrarOpciones() {
+        document.getElementById('opciones-alerta').classList.remove('hidden');
+        document.getElementById('alerta-btn').classList.add('hidden');
+    }
+
+    function mostrarOpcionesIncidente() {
+        document.getElementById('opciones-alerta').classList.add('hidden');
+        document.getElementById('opciones-incidente').classList.remove('hidden');
+        document.getElementById('alerta-btn').classList.add('hidden');
+    }
+
+    function volverAOpcionesAlerta() {
+        document.getElementById('opciones-incidente').classList.add('hidden');
+        document.getElementById('opciones-alerta').classList.remove('hidden');
+    }
+
+    function volverAOpcionesIncidente() {
+        document.getElementById('opciones-ayuda-prioridad').classList.add('hidden');
+        document.getElementById('opciones-incidente').classList.remove('hidden');
+    }
+
+    function obtenerUbicacionSimulada() {
+
+        const lat = 10.3995;
+        const lon = -75.5505;
+
+        return {
+            lat: lat,
+            lon: lon,
+            zona: obtenerNombreZona(lat, lon)
+        };
+    }
+
+    function enviarAlerta(tipo, nivelFijo = null) {
+        if (!currentUser) {
+            alert("Debes iniciar sesión para enviar una alerta.");
+            cambiarVista('login');
+            return;
+        }
+
+        let mensaje = "";
+        let tiempo = Math.floor(Math.random() * 10) + 5;
+
+        const nivelPrioridad = nivelFijo !== null ? nivelFijo : alertaActiva.nivel;
+
+        alertaActiva.tipo = tipo;
+        alertaActiva.nivel = nivelPrioridad;
+        alertaActiva.activa = true;
+
+        const listaRecursosElement = document.getElementById('lista-recursos');
+        listaRecursosElement.innerHTML = '';
+        document.getElementById('cancelar-btn').classList.remove('hidden');
+
+        recursosSimulados[tipo].forEach(recurso => {
+            const li = document.createElement('li');
+            li.textContent = recurso;
+            listaRecursosElement.appendChild(li);
+        });
+
+        switch (tipo) {
+            case 'ambulancia':
+                mensaje = `Alerta de **EMERGENCIA MÉDICA** enviada. Se contactó al AgenteAmbulancia, que se encuentra en la zona ${obtenerNombreZona(10.3950, -75.5500)}.`;
+                break;
+            case 'bomberos':
+                mensaje = `Alerta de **INCENDIO/RESCATE** enviada. Se contactó al AgenteBombero, que se encuentra en la zona ${obtenerNombreZona(10.4200, -75.5400)}.`;
+                break;
+            case 'policia':
+                mensaje = `Alerta de **SEGURIDAD PÚBLICA** enviada. Se contactó al AgentePatrulla, que se encuentra en la zona ${obtenerNombreZona(10.4000, -75.5200)}.`;
+                break;
+            default:
+                mensaje = "Alerta desconocida enviada.";
+        }
+
+        const prioridadTexto = nivelPrioridad !== 'Normal' ? ` (Nivel: ${nivelPrioridad.toUpperCase()})` : '';
+        document.getElementById('titulo-resultado').textContent = `✅ Alerta Enviada ${prioridadTexto}`;
+
+        // Usar currentUser para obtener datos actualizados
+        const whatsappMsg = `WhatsApp enviado a **${currentUser.contactoNombre}** al número ${currentUser.contactoNumero}.`;
+        document.getElementById('whatsapp-info').innerHTML = whatsappMsg;
+
+        const ubicacionUsuario = `${currentUser.ubicacion.zona} (Lat: ${currentUser.ubicacion.lat}, Lon: ${currentUser.ubicacion.lon})`;
+        document.getElementById('ubicacion-usuario').textContent = ubicacionUsuario;
+
+        document.getElementById('mensaje-alerta').innerHTML = mensaje;
+        document.getElementById('tiempo-llegada').textContent = `${tiempo} minutos.`;
+
+        cambiarVista('resultado');
+
+        document.getElementById('opciones-alerta').classList.add('hidden');
+        document.getElementById('opciones-incidente').classList.add('hidden');
+        document.getElementById('opciones-ayuda-prioridad').classList.add('hidden');
+        document.getElementById('alerta-btn').classList.remove('hidden');
+    }
+
+    function cancelarAlerta() {
+        if (alertaActiva.activa) {
+            const prioridadTexto = alertaActiva.nivel !== 'Normal' ? ` (Nivel: ${alertaActiva.nivel.toUpperCase()})` : '';
+            alert(`Alerta de ${alertaActiva.tipo.toUpperCase()} ${prioridadTexto} CANCELADA. Se ha notificado a los recursos despachados.`);
+
+            document.getElementById('titulo-resultado').textContent = '⚠️ Alerta Cancelada';
+            document.getElementById('mensaje-alerta').innerHTML = `Se ha enviado la orden de **CANCELACIÓN** de la alerta tipo **${alertaActiva.tipo.toUpperCase()}** ${prioridadTexto}.`;
+            document.getElementById('tiempo-llegada').textContent = 'N/A (Cancelada)';
+            document.getElementById('cancelar-btn').classList.add('hidden');
+
+            alertaActiva.activa = false;
+            alertaActiva.tipo = null;
+            alertaActiva.nivel = 'Normal';
+
+        } else {
+            alert("No hay una alerta activa para cancelar.");
+        }
+    }
+
+    function volverAPrincipal() {
+        cambiarVista('principal');
+    }
+    cambiarVista('init');
+</script>
+</body>
+</html>
