@@ -7,45 +7,73 @@ import jade.lang.acl.MessageTemplate;
 import jade.domain.DFService;
 import jade.domain.FIPAAgentManagement.DFAgentDescription;
 import jade.domain.FIPAAgentManagement.ServiceDescription;
-import java.util.Random;
+import java.util.ArrayList;
+import java.util.List;
 
 public class AgenteAmbulancia extends Agent {
-    private double latitud, longitud;
-    private String nombreBase;
-    private String estado = "LIBRE";
-    private int nivelTareaActual = 0;
+
+
+    private class UnidadMedica {
+        String id;
+        String base;
+        double lat, lon;
+        String estado = "LIBRE";
+        int nivelTarea = 0;
+
+        public UnidadMedica(String id, String base, double lat, double lon) {
+            this.id = id;
+            this.base = base;
+            this.lat = lat;
+            this.lon = lon;
+        }
+    }
+
+    private List<UnidadMedica> flota = new ArrayList<>();
 
     private final String[][] BASES_REALES = {
+            {"Hospital Canapote", "10.4380", "-75.5250"},
+            {"C.S. Esperanza (Plaza Navidad)", "10.4450", "-75.5100"},
+            {"C.S. La Boquilla", "10.4700", "-75.5000"},
+            {"C.S. Candelaria (Alcibia)", "10.4150", "-75.5050"},
+            {"C.S. Blas de Lezo", "10.3920", "-75.5120"},
+            {"C.S. Nelson Mandela", "10.3700", "-75.4900"},
+            {"C.S. Nuevo Paraíso", "10.3900", "-75.4850"},
+            {"C.S. Olaya Herrera", "10.4000", "-75.4900"},
+            {"C.S. Pasacaballos", "10.3000", "-75.5200"},
+            {"Hospital Salud Pozón", "10.3850", "-75.4700"},
+            {"Hospital Arroz Barato (Mamonal)", "10.3400", "-75.5000"},
             {"Hosp. Universitario del Caribe", "10.4085", "-75.5150"},
-            {"Clínica Madre Bernarda", "10.3980", "-75.4950"},
-            {"Nuevo Hosp. Bocagrande", "10.4020", "-75.5560"},
-            {"Clínica Medihelp (Castillogrande)", "10.3950", "-75.5580"},
-            {"Clínica Blas de Lezo", "10.3920", "-75.5120"},
-            {"CAP Centro de Salud Olaya", "10.3890", "-75.4890"},
             {"Clínica Cartagena del Mar", "10.4180", "-75.5350"},
-            {"Clínica San José de Torices", "10.4350", "-75.5250"}
+            {"Gestión Salud (San Fernando)", "10.3800", "-75.5000"},
+            {"Clínica San José de Torices", "10.4350", "-75.5250"},
+            {"Mega Urgencias Blas de Lezo", "10.3950", "-75.5150"}
     };
 
     protected void setup() {
-        int idx = new Random().nextInt(BASES_REALES.length);
-        this.nombreBase = BASES_REALES[idx][0];
-        this.latitud = Double.parseDouble(BASES_REALES[idx][1]);
-        this.longitud = Double.parseDouble(BASES_REALES[idx][2]);
+        for (int i = 0; i < BASES_REALES.length; i++) {
+            String base = BASES_REALES[i][0];
+            double lat = Double.parseDouble(BASES_REALES[i][1]);
+            double lon = Double.parseDouble(BASES_REALES[i][2]);
 
-        if (Math.random() > 0.6) {
-            estado = "OCUPADO";
-            nivelTareaActual = 1;
+            UnidadMedica u = new UnidadMedica("Ambulancia-" + String.format("%02d", i + 1), base, lat, lon);
+
+            if (Math.random() > 0.7) {
+                u.estado = "OCUPADO";
+                u.nivelTarea = 1;
+            }
+            flota.add(u);
         }
 
+        // REGISTRO DEL AGENTE DESPACHADOR
         DFAgentDescription dfd = new DFAgentDescription();
         dfd.setName(getAID());
         ServiceDescription sd = new ServiceDescription();
         sd.setType("servicio-medico");
-        sd.setName("Emergencias-Medicas");
+        sd.setName("Central-Medica");
         dfd.addServices(sd);
         try { DFService.register(this, dfd); } catch (Exception e) { e.printStackTrace(); }
 
-        System.out.println("[RED SALUD] " + getLocalName() + ": Online en " + nombreBase);
+        System.out.println("[RED SALUD] Central Médica: Online. Controlando " + flota.size() + " ambulancias en la red hospitalaria.");
 
         addBehaviour(new CyclicBehaviour() {
             public void action() {
@@ -63,33 +91,53 @@ public class AgenteAmbulancia extends Agent {
                         double targetLon = Double.parseDouble(coords[1]);
                         int prioridadNueva = Integer.parseInt(content[2]);
 
-                        boolean puedeAtender = false;
+                        // BUSCAR LA MEJOR UNIDAD DE LA FLOTA
+                        UnidadMedica mejorUnidad = null;
+                        int mejorETA = Integer.MAX_VALUE;
 
-                        if (estado.equals("LIBRE")) puedeAtender = true;
-                        else if (estado.equals("OCUPADO") && prioridadNueva > nivelTareaActual) {
-                            puedeAtender = true;
+                        for (UnidadMedica u : flota) {
+                            boolean disponible = false;
+                            if (u.estado.equals("LIBRE")) disponible = true;
+                                // Regla de prioridad: Liberar si la nueva es más grave
+                            else if (u.estado.equals("OCUPADO") && prioridadNueva > u.nivelTarea) disponible = true;
+
+                            if (disponible) {
+                                double dist = Math.sqrt(Math.pow(u.lat - targetLat, 2) + Math.pow(u.lon - targetLon, 2));
+                                int eta = (int) (dist * 1200); // Velocidad Ambulancia
+                                if (eta < mejorETA) {
+                                    mejorETA = eta;
+                                    mejorUnidad = u;
+                                }
+                            }
                         }
 
-                        if (puedeAtender) {
-                            double distancia = Math.sqrt(Math.pow(latitud - targetLat, 2) + Math.pow(longitud - targetLon, 2));
-                            int eta = (int) (distancia * 1200);
-
+                        if (mejorUnidad != null) {
                             ACLMessage propose = msg.createReply();
                             propose.setPerformative(ACLMessage.PROPOSE);
 
-                            String miUbicacion = String.format("%.4f", latitud).replace(',', '.') + "," + String.format("%.4f", longitud).replace(',', '.');
-                            propose.setContent(eta + "#" + miUbicacion + "#" + nombreBase);
+                            String ubicacion = String.format("%.4f", mejorUnidad.lat).replace(',', '.') + "," + String.format("%.4f", mejorUnidad.lon).replace(',', '.');
 
+                            // Enviamos: ETA # UBICACION # BASE # ID_UNIDAD
+                            propose.setContent(mejorETA + "#" + ubicacion + "#" + mejorUnidad.base + "#" + mejorUnidad.id);
                             myAgent.send(propose);
                         }
                     }
                     else if (msg.getPerformative() == ACLMessage.ACCEPT_PROPOSAL) {
-                        estado = "OCUPADO";
-                        nivelTareaActual = 3;
+
+                        String contenido = msg.getContent();
+                        if (contenido.startsWith("CONFIRMADO#")) {
+                            String idAsignada = contenido.split("#")[1];
+                            for (UnidadMedica u : flota) {
+                                if (u.id.equals(idAsignada)) {
+                                    u.estado = "OCUPADO";
+                                    u.nivelTarea = 3;
+                                    System.out.println(">> [DESPACHO SALUD] " + u.id + " despachada de urgencia desde " + u.base);
+                                    break;
+                                }
+                            }
+                        }
                     }
-                } else {
-                    block();
-                }
+                } else { block(); }
             }
         });
     }

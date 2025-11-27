@@ -7,45 +7,67 @@ import jade.lang.acl.MessageTemplate;
 import jade.domain.DFService;
 import jade.domain.FIPAAgentManagement.DFAgentDescription;
 import jade.domain.FIPAAgentManagement.ServiceDescription;
-import java.util.Random;
+import java.util.ArrayList;
+import java.util.List;
 
 public class AgentePatrulla extends Agent {
-    private double latitud, longitud;
-    private String nombreBase;
-    private String estado = "LIBRE";
-    private int nivelTareaActual = 0;
+
+    private class UnidadPolicial {
+        String id;
+        String base;
+        double lat, lon;
+        String estado = "LIBRE";
+        int nivelTarea = 0;
+
+        public UnidadPolicial(String id, String base, double lat, double lon) {
+            this.id = id;
+            this.base = base;
+            this.lat = lat;
+            this.lon = lon;
+        }
+    }
+
+    private List<UnidadPolicial> flota = new ArrayList<>();
 
     private final String[][] BASES_REALES = {
-            {"CAI Bocagrande", "10.4035", "-75.5550"},
-            {"CAI Manga", "10.4130", "-75.5340"},
-            {"CAI Crespo", "10.4420", "-75.5180"},
-            {"CAI San Diego (Centro)", "10.4260", "-75.5480"},
-            {"CAI Piedra de Bolívar", "10.4080", "-75.5100"},
-            {"CAI Ceballos", "10.3950", "-75.5050"},
-            {"CAI Pozón", "10.3850", "-75.4850"},
-            {"CAI Laguito", "10.3920", "-75.5580"}
+            {"CAI Laguito (Bocagrande)", "10.3925", "-75.5585"},
+            {"CAI Centro Histórico", "10.4230", "-75.5490"},
+            {"Estación Virgen y Turística (Gaviotas)", "10.4080", "-75.4950"},
+            {"Estación Caracoles", "10.3950", "-75.5150"},
+            {"CAI Blas de Lezo", "10.3920", "-75.5120"},
+            {"CAI Socorro", "10.3850", "-75.5100"},
+            {"CAI Nelson Mandela", "10.3700", "-75.4900"},
+            {"CAI La Cordialidad", "10.3800", "-75.4800"},
+            {"CAI Fredonia", "10.3750", "-75.5000"},
+            {"CAI San José de Los Campanos", "10.3550", "-75.4750"},
+            {"CAI Pasacaballos", "10.3000", "-75.5200"},
+            {"CAI Turbaco", "10.3300", "-75.4100"}
     };
 
     protected void setup() {
-        int idx = new Random().nextInt(BASES_REALES.length);
-        this.nombreBase = BASES_REALES[idx][0];
-        this.latitud = Double.parseDouble(BASES_REALES[idx][1]);
-        this.longitud = Double.parseDouble(BASES_REALES[idx][2]);
+        for (int i = 0; i < BASES_REALES.length; i++) {
+            String base = BASES_REALES[i][0];
+            double lat = Double.parseDouble(BASES_REALES[i][1]);
+            double lon = Double.parseDouble(BASES_REALES[i][2]);
 
-        if (Math.random() > 0.7) {
-            estado = "OCUPADO";
-            nivelTareaActual = 1;
+            UnidadPolicial u = new UnidadPolicial("Patrulla-" + String.format("%02d", i + 1), base, lat, lon);
+
+            if (Math.random() > 0.8) {
+                u.estado = "OCUPADO";
+                u.nivelTarea = 1;
+            }
+            flota.add(u);
         }
 
         DFAgentDescription dfd = new DFAgentDescription();
         dfd.setName(getAID());
         ServiceDescription sd = new ServiceDescription();
         sd.setType("servicio-policia");
-        sd.setName("Vigilancia");
+        sd.setName("Central-Vigilancia");
         dfd.addServices(sd);
         try { DFService.register(this, dfd); } catch (Exception e) { e.printStackTrace(); }
 
-        System.out.println("[RED TÁCTICA] " + getLocalName() + ": Online en " + nombreBase);
+        System.out.println("[RED TÁCTICA] Central de Patrullas: Online. Controlando " + flota.size() + " unidades en Cartagena y alrededores.");
 
         addBehaviour(new CyclicBehaviour() {
             public void action() {
@@ -63,31 +85,49 @@ public class AgentePatrulla extends Agent {
                         double targetLon = Double.parseDouble(coords[1]);
                         int prioridadNueva = Integer.parseInt(content[2]);
 
-                        boolean puedeAtender = false;
+                        UnidadPolicial mejorUnidad = null;
+                        int mejorETA = Integer.MAX_VALUE;
 
-                        if (estado.equals("LIBRE")) puedeAtender = true;
-                        else if (estado.equals("OCUPADO") && prioridadNueva > nivelTareaActual) puedeAtender = true;
+                        for (UnidadPolicial u : flota) {
+                            boolean disponible = false;
+                            if (u.estado.equals("LIBRE")) disponible = true;
+                            else if (u.estado.equals("OCUPADO") && prioridadNueva > u.nivelTarea) disponible = true;
 
-                        if (puedeAtender) {
-                            double distancia = Math.sqrt(Math.pow(latitud - targetLat, 2) + Math.pow(longitud - targetLon, 2));
-                            int eta = (int) (distancia * 1000);
+                            if (disponible) {
+                                double dist = Math.sqrt(Math.pow(u.lat - targetLat, 2) + Math.pow(u.lon - targetLon, 2));
+                                int eta = (int) (dist * 1000);
+                                if (eta < mejorETA) {
+                                    mejorETA = eta;
+                                    mejorUnidad = u;
+                                }
+                            }
+                        }
 
+                        if (mejorUnidad != null) {
                             ACLMessage propose = msg.createReply();
                             propose.setPerformative(ACLMessage.PROPOSE);
 
-                            String miUbicacion = String.format("%.4f", latitud).replace(',', '.') + "," + String.format("%.4f", longitud).replace(',', '.');
-                            propose.setContent(eta + "#" + miUbicacion + "#" + nombreBase);
+                            String ubicacion = String.format("%.4f", mejorUnidad.lat).replace(',', '.') + "," + String.format("%.4f", mejorUnidad.lon).replace(',', '.');
 
+                            propose.setContent(mejorETA + "#" + ubicacion + "#" + mejorUnidad.base + "#" + mejorUnidad.id);
                             myAgent.send(propose);
                         }
                     }
                     else if (msg.getPerformative() == ACLMessage.ACCEPT_PROPOSAL) {
-                        estado = "OCUPADO";
-                        nivelTareaActual = 3;
+                        String contenido = msg.getContent();
+                        if (contenido.startsWith("CONFIRMADO#")) {
+                            String idAsignada = contenido.split("#")[1];
+                            for (UnidadPolicial u : flota) {
+                                if (u.id.equals(idAsignada)) {
+                                    u.estado = "OCUPADO";
+                                    u.nivelTarea = 3;
+                                    System.out.println(">> [DESPACHO] " + u.id + " asignada y saliendo de " + u.base);
+                                    break;
+                                }
+                            }
+                        }
                     }
-                } else {
-                    block();
-                }
+                } else { block(); }
             }
         });
     }
